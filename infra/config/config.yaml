@@ -17,14 +17,14 @@ llm:
 
 embedder:
   provider: "voyage"
-  model: ${EMBEDDER_MODEL:voyage-3.5-lite}
+  model: ${EMBEDDER_MODEL:voyage-4-lite}
   dimensions: 512
 
   providers:
     voyage:
       api_key: ${VOYAGE_API_KEY}
       api_url: ${VOYAGE_API_URL:https://api.voyageai.com/v1}
-      model: ${EMBEDDER_MODEL:voyage-3.5-lite}
+      model: ${EMBEDDER_MODEL:voyage-4-lite}
 
 database:
   provider: "neo4j"

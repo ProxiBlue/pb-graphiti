@@ -523,7 +523,7 @@ Measured on a real install with ~2 of 10 fleet projects fully ingested:
 | Total edges | ~18,000 |
 | Avg episode body size | ~6.6 KB (max ~30 KB — capped by the ingest scripts) |
 | Total episode text | ~4 MB |
-| Embedding dimensions | 512 (Voyage `voyage-3.5-lite`) → ~4 KB per entity |
+| Embedding dimensions | 512 (Voyage `voyage-4-lite`) → ~4 KB per entity |
 | **On-disk Neo4j volume** | **~550 MB** |
 
 Why the volume is much bigger than the raw text: vector embeddings on every Entity node, B-tree + vector indexes, edge metadata, Neo4j's pre-allocated page cache and transaction log.
