@@ -243,7 +243,7 @@ To turn one off without uninstalling the plugin, edit `~/.claude/settings.json`:
 
 Or disable hooks from every plugin with `"disableAllHooks": true`.
 
-## Bulk ingestion — folders, Slack, Magento modules, GitHub tickets, IMAP email
+## Bulk ingestion — folders, Slack, Magento modules, GitHub tickets, IMAP email, session transcripts
 
 Five slash commands import external content as Graphiti episodes. All go through the same `add_memory` tool an agent would use ad-hoc; the scripts just batch the calls.
 
@@ -388,6 +388,34 @@ For client channels that mix project work and chat, `--include-keywords` is the 
 
 **Citations:** when `--workspace-slug <slug>` is set (e.g. `acmeco` for `https://acmeco.slack.com`), every rendered message gets its Slack permalink inline in the episode body, and the episode's `source_description` becomes the channel-archive URL for that date. Recalled facts can then be cited back to the exact thread. Without `--workspace-slug`, source_description falls back to the structured key `slack:<channel>:<YYYY-MM-DD>` — informational only.
 
+### `/pb-graphiti:ingest-sessions [--project <glob>] --group-id <id>`
+
+Your OWN Claude Code session transcripts, distilled. Claude Code writes every session to `~/.claude/projects/<mangled-cwd>/<session-uuid>.jsonl` — an append-only log that is ~90% noise: tool_use arguments, tool_result bodies, thinking blocks, hook-injected context, slash-command wrappers. A single real session can be 50+ MB.
+
+This channel does **not** dump raw transcripts (that would flood the graph with grep-echoes and restatements of CLAUDE.md — exactly what the usage discipline forbids). It **condenses** each session down to its signal layer first:
+
+- **Kept:** real user prompts, assistant prose replies, and one compact `[tools: Bash(desc), Edit(file), mcp:search_nodes×2]` marker per turn.
+- **Dropped:** thinking, tool arguments/results, `isMeta` messages, `<system-reminder>` / `<pb-chatroom-inbox>` hook blocks, slash-command wrappers, `<local-command-stdout>`, and (by default) subagent sidechain turns.
+
+A 56 MB / 3,300-line session collapses to ~10 chunks of pure conversation. Graphiti's extraction then pulls the durable facts — decisions with rationale, incident root-causes, vendor verdicts, runbook steps — out of the prose, steered by a custom instruction that explicitly tells it to ignore exploratory dead-ends and step-narration ("signal is a conclusion reached, not a step taken").
+
+| Flag | What it does | Default |
+|---|---|---|
+| `--project=<glob>` | Which mangled project-dirs to consider (`=` form required — the value starts with `-`) | all projects |
+| `--group-id <id>` | Graphiti scope. One glob ↔ one scope, or you cross-contaminate | (required) |
+| `--since YYYY-MM-DD` | Skip sessions last modified before this | (none) |
+| `--settle-minutes N` | Skip sessions modified within N min — never half-ingest a live session; `$CLAUDE_SESSION_ID` always skipped | 30 |
+| `--min-user-turns N` | Skip trivial sessions with fewer than N real prompts | 2 |
+| `--include-sidechains` | Also condense subagent turns (more coverage, more noise) | OFF |
+| `--keep-code-entities` | Do NOT suppress Component extraction; transcripts are path/class-dense so suppression is ON by default (GitNexus owns those) | suppress |
+| `--max-sessions N` | Cap sessions per run | 0 (no cap) |
+
+**Scope discipline matters most here.** Transcripts are keyed by the cwd they ran in, so a project's sessions belong in that project's scope — map its dir (Claude Code replaces `/` with `-`, e.g. `~/workspace/ittools/lcdscreen` → `--project=-home-lucas-workspace-ittools-lcdscreen*`) to `--group-id lcdscreen`. Use `--group-id fleet` only for host-level sessions under `-home-lucas`. Never fold every project into one scope.
+
+**Citations:** `source_description` is `claude-session://<project-dir>/<session-id>`, so a recalled fact points back at the exact session. Reference time = the session's first real user-prompt timestamp (when the work happened, not when ingested).
+
+This is a **host-side** channel — transcripts live on the host, not inside containers. Run it (and its cron wrapper) from the host.
+
 ### Citation discipline
 
 Every episode written by either ingest command carries a real link in `source_description` (`file://` URI for docs; Slack archive URL for messages). The shipped `graphiti-usage` skill instructs Claude to surface that source whenever it acts on a recalled fact — same discipline as artefact citation in the investigation protocol. See [`skills/graphiti-usage/SKILL.md`](./skills/graphiti-usage/SKILL.md#citation-discipline--surface-the-source) for the recall-side rules.
@@ -447,6 +475,11 @@ Recommended schedule:
 
 # Daily at 02:00 — email volume is steady, daily is enough; off-hours so it doesn't compete with day work
 0 2 * * *   /path/to/pb-graphiti/scripts/cron/ingest-email.sh
+
+# Nightly, per project — condense yesterday's session transcripts (host crontab only).
+# One line per project: pair a project-dir glob with the graphiti scope it maps to.
+30 2 * * * PB_GRAPHITI_GROUP_ID=lcdscreen PB_SESSIONS_PROJECT='-home-lucas-workspace-ittools-lcdscreen*' /path/to/pb-graphiti/scripts/cron/ingest-sessions.sh
+45 2 * * * PB_GRAPHITI_GROUP_ID=fleet     PB_SESSIONS_PROJECT='-home-lucas'                              /path/to/pb-graphiti/scripts/cron/ingest-sessions.sh
 ```
 
 ### Inside a DDEV container
@@ -475,6 +508,7 @@ In-container vs host:
 | `ingest-magento-modules` | manual, after `composer update` or new module ships | Modules change rarely |
 | `ingest-folder` | manual | Doc folders update on git push; rerun when something major lands |
 | `ingest-slack` | manual (no live API ingest yet) | Current implementation needs a workspace export `.zip`; live API integration is future work |
+| `ingest-sessions` | nightly 02:30, host only, one line per project | Transcripts accumulate daily; 30-min settle window skips live sessions; host-side (transcripts aren't in containers) |
 
 ### Logs and state
 
@@ -619,6 +653,7 @@ Episodes don't carry an explicit "ingestion source" field, but every channel wri
 | `/pb-graphiti:ingest-slack` (no slug) | `slack:<channel>:<YYYY-MM-DD>` |
 | `/pb-graphiti:ingest-tickets` | `https://github.com/<owner>/<repo>/issues/<n>` (or `/pull/<n>`) |
 | `/pb-graphiti:ingest-email` | `mid:<Message-ID>` |
+| `/pb-graphiti:ingest-sessions` | `claude-session://<project-dir>/<session-id>` |
 | PreCompact consolidation hook | `claude-code-session://<session_id> [precompact <YYYY-MM-DD>]` |
 | Manual `add_memory` | whatever the caller passed (often opaque) |
 
