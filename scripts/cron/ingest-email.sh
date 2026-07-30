@@ -16,6 +16,8 @@
 #   IMAP_PASSWORD         Required — usually exported from $PB_GRAPHITI_ENV
 #   PB_ADDRESSES          Comma-separated address allowlist (required)
 #   PB_KEYWORDS           Optional comma-separated content keywords
+#   PB_EXCLUDE_SUBJECTS   Optional comma-separated Subject substrings to exclude
+#                         (case-insensitive substring match; on top of the default noise filter)
 #   PB_BATCH_DAYS         Default 7 (one week per IMAP session)
 #   PB_PARALLEL           Default 2 — workers (provider concurrent-connection cap)
 #   PB_BACKLOG_PER_DAY    Max threads written by backlog pass per run (default 20)
@@ -89,6 +91,7 @@ common_args=(
 )
 [ -n "${PB_ADDRESSES:-}" ] && common_args+=(--addresses "$PB_ADDRESSES")
 [ -n "${PB_KEYWORDS:-}" ] && common_args+=(--include-keywords "$PB_KEYWORDS")
+[ -n "${PB_EXCLUDE_SUBJECTS:-}" ] && common_args+=(--exclude-subjects "$PB_EXCLUDE_SUBJECTS")
 
 # parse_written_from_output: takes a path, echoes the last WRITTEN=N value or 0.
 parse_written_from_output() {
