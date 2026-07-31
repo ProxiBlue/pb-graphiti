@@ -98,6 +98,30 @@ Read at the start of any task that touches:
 
 Cite the Graphiti episode UUID + summary when acting on a recalled fact, same as artefact citation in any investigation protocol.
 
+## Search discipline — exhaust strategies before blaming ingest
+
+When a Graphiti search returns thin or no results, do NOT conclude "the data isn't in the graph". The default failure mode is search-method, not ingest-gap. Verify before claiming missing.
+
+**Mandatory sequence before saying "not in graphiti":**
+
+1. **Try `search_memory_facts` AND `search_nodes` for the SAME query.** They index differently. A fact about ticket #262 may have no entity NODE called `ticket #262`, yet the facts that describe its root cause ARE indexable.
+2. **Re-query with synonyms.** Domain vocabulary varies — `payment failure` won't match a fact phrased `infinite loop in checkout`. Try 3–4 phrasings: the ticket number, the symptom, the module/vendor name, the dated event.
+3. **Search for known entity names directly.** If you know an incident touched a named vendor/module, do `search_nodes(query="<entity name>")` and read its summary. Entity nodes rank well; substring matches inside fact bodies do not.
+4. **Scope bi-temporally.** Use `valid_at_min` / `valid_at_max` to control whether you see active facts only or historical ones too. **Facts marked `invalid_at: <date>` are de-prioritized by default** — they're not gone; they're superseded. To find resolved/old incidents, widen the time window or explicitly query the invalidated set.
+5. **Check `get_episodes` and existing entities** before writing a new entity. A new node created during the same session may falsely look like "graphiti finally has it" — when the fact-level data was there all along (just not as a named node).
+
+If you've done all 5 and STILL come up empty: that's evidence-based "not in graphiti". Otherwise the deficit is at the searcher, not the writer.
+
+**Banned phrases — not allowed until the 5-step sequence has been run and cited:**
+
+- "graphiti returned generic facts"
+- "tickets are not ingested"
+- "the cron isn't writing"
+- "data is missing from the knowledge graph"
+- "graphiti doesn't have this"
+
+If the instinct to write one of these arises before the 5 steps are done, that instinct itself is the signal — go run the steps.
+
 ## Tool call shape
 
 Adding an episode (AFTER scope confirmation per Hard Rule 1):
