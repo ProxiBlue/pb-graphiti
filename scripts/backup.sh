@@ -41,39 +41,45 @@ mkdir -p "$BACKUP_DIR"
 TIMESTAMP=$(date +%F-%H%M%S)
 DUMP_FILE="${BACKUP_DIR}/${DUMP_PREFIX}-${TIMESTAMP}.dump"
 
-# Neo4j Community Edition requires the database to be stopped before dump.
-# We read the password from the container's NEO4J_AUTH env var (set at start
-# from infra/.env) so the user doesn't have to pass it again here.
-log "reading neo4j credentials from container env ..."
-NEO4J_AUTH=$(docker exec "$CONTAINER" printenv NEO4J_AUTH 2>/dev/null || echo "")
-NEO4J_USER=$(echo "$NEO4J_AUTH" | cut -d/ -f1)
-NEO4J_PASS=$(echo "$NEO4J_AUTH" | cut -d/ -f2-)
-if [ -z "$NEO4J_USER" ] || [ -z "$NEO4J_PASS" ]; then
-    log "ERROR: could not read NEO4J_AUTH from container env (expected 'user/password' format)"
+# Neo4j COMMUNITY edition cannot STOP DATABASE via cypher (Enterprise-only —
+# first test run 2026-08-01 failed with 'Unsupported administration command').
+# Community offline dump: stop the whole container, run neo4j-admin from a
+# throwaway helper container on the same data volume, then restart. The
+# restart is guaranteed by a trap even if the dump step dies. Downtime is the
+# container stop/start window (~15-40s).
+IMAGE=$(docker inspect "$CONTAINER" --format '{{.Config.Image}}')
+DATA_VOL=$(docker inspect "$CONTAINER" --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}')
+if [ -z "$IMAGE" ] || [ -z "$DATA_VOL" ]; then
+    log "ERROR: could not resolve image/data volume from container '$CONTAINER'"
     exit 2
 fi
+log "image=$IMAGE data-volume=$DATA_VOL"
 
-log "stopping 'neo4j' database (system database stays online) ..."
-if ! docker exec "$CONTAINER" cypher-shell -u "$NEO4J_USER" -p "$NEO4J_PASS" -d system "STOP DATABASE neo4j WAIT" >/dev/null; then
-    log "ERROR: STOP DATABASE neo4j failed"
+restart_neo4j() {
+    log "restarting container '$CONTAINER' ..."
+    if ! docker start "$CONTAINER" >/dev/null; then
+        log "ERROR: docker start $CONTAINER failed — manual intervention needed"
+    fi
+}
+
+log "stopping container '$CONTAINER' (offline dump window begins) ..."
+if ! docker stop "$CONTAINER" >/dev/null; then
+    log "ERROR: docker stop failed"
     exit 2
 fi
+trap restart_neo4j EXIT
 
-log "dumping neo4j database to volume ..."
-docker exec "$CONTAINER" mkdir -p /data/backups
-docker exec "$CONTAINER" rm -f /data/backups/neo4j.dump 2>/dev/null || true
+# Dump INTO the data volume (writable by the container's neo4j uid) — a host
+# bind-mount is not (AccessDeniedException, found in testing 2026-08-01).
 DUMP_OK=1
-if ! docker exec "$CONTAINER" neo4j-admin database dump neo4j --to-path=/data/backups; then
+if ! docker run --rm -v "${DATA_VOL}:/data" \
+        "$IMAGE" neo4j-admin database dump neo4j --to-path=/data/backups --overwrite-destination=true; then
     log "ERROR: neo4j-admin dump failed"
     DUMP_OK=0
 fi
 
-log "restarting 'neo4j' database ..."
-if ! docker exec "$CONTAINER" cypher-shell -u "$NEO4J_USER" -p "$NEO4J_PASS" -d system "START DATABASE neo4j WAIT" >/dev/null; then
-    log "ERROR: START DATABASE neo4j failed — manual intervention needed"
-    log "       run: docker exec $CONTAINER cypher-shell -u $NEO4J_USER -p '<pwd>' -d system 'START DATABASE neo4j WAIT'"
-    exit 2
-fi
+restart_neo4j
+trap - EXIT
 
 if [ "$DUMP_OK" -ne 1 ]; then
     exit 2
@@ -84,6 +90,7 @@ if ! docker cp "${CONTAINER}:/data/backups/neo4j.dump" "$DUMP_FILE"; then
     log "ERROR: docker cp out of container failed"
     exit 3
 fi
+docker exec "$CONTAINER" rm -f /data/backups/neo4j.dump 2>/dev/null || true
 
 SIZE=$(du -h "$DUMP_FILE" | cut -f1)
 log "backup OK: $DUMP_FILE ($SIZE)"
