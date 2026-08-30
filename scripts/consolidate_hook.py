@@ -70,9 +70,10 @@ def log(msg: str) -> None:
 
 def resolve_group_id(cwd: str | None) -> str:
     """DDEV_PROJECT > git toplevel basename > 'host'. Mirrors recall hook."""
+    # group_ids are always lowercased — mixed-case ids fragment the graph
     env_pid = os.environ.get("DDEV_PROJECT")
     if env_pid:
-        return env_pid
+        return env_pid.lower()
     if cwd:
         try:
             r = subprocess.run(
@@ -80,7 +81,7 @@ def resolve_group_id(cwd: str | None) -> str:
                 capture_output=True, text=True, timeout=2,
             )
             if r.returncode == 0 and r.stdout.strip():
-                return Path(r.stdout.strip()).name
+                return Path(r.stdout.strip()).name.lower()
         except (subprocess.SubprocessError, FileNotFoundError):
             pass
     return "host"

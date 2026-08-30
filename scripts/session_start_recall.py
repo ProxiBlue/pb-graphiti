@@ -54,9 +54,10 @@ PINNED_MAX = 20
 
 
 def resolve_project_id(cwd: Path) -> str | None:
+    # group_ids are always lowercased — mixed-case ids fragment the graph
     env_pid = os.environ.get("DDEV_PROJECT")
     if env_pid:
-        return env_pid
+        return env_pid.lower()
     try:
         result = subprocess.run(
             ["git", "-C", str(cwd), "rev-parse", "--show-toplevel"],
@@ -65,7 +66,7 @@ def resolve_project_id(cwd: Path) -> str | None:
             timeout=2,
         )
         if result.returncode == 0:
-            return Path(result.stdout.strip()).name
+            return Path(result.stdout.strip()).name.lower()
     except (subprocess.SubprocessError, FileNotFoundError):
         pass
     return None

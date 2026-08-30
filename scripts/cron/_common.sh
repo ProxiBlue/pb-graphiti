@@ -25,18 +25,20 @@
 
 # Group id resolution. Order: env override → DDEV_PROJECT → git toplevel
 # basename → unset (caller must pass --group-id).
+# Group ids are always lowercased — mixed-case ids fragment the graph
+# (e.g. ntotankM1 vs ntotankm1).
 resolve_group_id() {
     if [ -n "${PB_GRAPHITI_GROUP_ID:-}" ]; then
-        echo "$PB_GRAPHITI_GROUP_ID"
+        echo "${PB_GRAPHITI_GROUP_ID,,}"
         return 0
     fi
     if [ -n "${DDEV_PROJECT:-}" ]; then
-        echo "$DDEV_PROJECT"
+        echo "${DDEV_PROJECT,,}"
         return 0
     fi
     local toplevel
     if toplevel=$(git rev-parse --show-toplevel 2>/dev/null); then
-        basename "$toplevel"
+        basename "$toplevel" | tr '[:upper:]' '[:lower:]'
         return 0
     fi
     echo ""

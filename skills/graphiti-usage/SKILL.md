@@ -22,6 +22,8 @@ Resolve the project id deterministically:
 - Generic: `basename $(git rev-parse --show-toplevel)`.
 - Host with no project context (e.g. `~/workspace/` working with plugin internals or fleet-wide scripts): use `host`.
 - Never use `default`, `main`, session ids, or random suffixes.
+- **Always lowercase the resolved id** (e.g. `ntotankM1` → `ntotankm1`) — for group_ids in writes AND in query filters. Mixed-case ids fragment the graph; the plugin's hooks/cron scripts lowercase automatically, and in-conversation calls must match.
+- **Alias: `pps` → `pvcpipesupplies`.** Never write or query group_id `pps`; it's conversational shorthand only. Always transpose to `pvcpipesupplies`.
 
 **Test for "is it fleet?":** would you want this fact auto-surfaced when you open Claude in an unrelated client project six months from now? If yes → fleet. If "only when I'm working on the pb-graphiti plugin itself" → `host`. If "only in this one project" → project id.
 
