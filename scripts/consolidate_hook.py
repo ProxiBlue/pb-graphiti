@@ -29,9 +29,13 @@ the nested fire sees it and exits immediately.
 Never blocks: any error path exits 0. This runs non-interactively at session
 teardown / compaction; a failure to consolidate must never wedge the session.
 
-Usage (from hooks.json):
-    GRAPHITI_URL="${user_config.graphiti_url}" \
-      python3 "${CLAUDE_PLUGIN_ROOT}/scripts/consolidate_hook.py" <event>
+Usage (from hooks.json, exec form — shell-form with an inline
+GRAPHITI_URL="${user_config.graphiti_url}" prefix is rejected by newer
+claude-code CLI builds because the substituted value would be re-parsed by
+a shell):
+    command: python3
+    args: ["${CLAUDE_PLUGIN_ROOT}/scripts/consolidate_hook.py", <event>,
+           "--url", "${user_config.graphiti_url}"]
 
 where <event> is one of: precompact | session-end | task-completed
 Hook input JSON arrives on stdin.
@@ -296,6 +300,12 @@ def main(event: str) -> int:
 
 if __name__ == "__main__":
     ev = sys.argv[1] if len(sys.argv) > 1 else ""
+    # Optional "--url VALUE" (exec-form hooks.json passes it as a plain argv
+    # pair instead of a shell-interpolated GRAPHITI_URL env assignment).
+    if "--url" in sys.argv:
+        i = sys.argv.index("--url")
+        if i + 1 < len(sys.argv) and sys.argv[i + 1]:
+            os.environ["GRAPHITI_URL"] = sys.argv[i + 1]
     try:
         sys.exit(main(ev))
     except Exception as exc:  # never wedge the session

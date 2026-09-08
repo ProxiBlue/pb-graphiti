@@ -1,5 +1,5 @@
 ---
-description: Set up cron-driven periodic ingestion for tickets and email. Detects whether you're running on a host or inside a DDEV container and installs cron in the right place. Prints a recommended crontab snippet for review before any cron is installed.
+description: Set up cron-driven periodic ingestion for tickets, email, and chatroom threads. Detects whether you're running on a host or inside a DDEV container and installs cron in the right place. Prints a recommended crontab snippet for review before any cron is installed.
 argument-hint: (no args — interactive)
 ---
 
@@ -70,10 +70,11 @@ Ask the user which to enable:
 |---|---|---|
 | **tickets** | every 6 hours (`0 */6 * * *`) | New issues / PRs land continuously; want them in recall by next session |
 | **email** | daily at 02:00 (`0 2 * * *`) | Threads land continuously; daily granularity is enough |
+| **chatroom** | every 6 hours (`0 */6 * * *`), **host only** | Chatroom threads span the whole fleet, not one project — group_id is resolved per-thread. Never install this one in a container's cron: the chatroom REST server binds 127.0.0.1 on the host and containers can't reach it there (they'd need host.docker.internal, which this ingest doesn't use since it's designed to run once, fleet-wide, from the host). See `/pb-graphiti:ingest-chatroom`. |
 | modules (manual) | not scheduled | Modules change rarely; ingest on-demand after composer updates |
 | folder docs (manual) | not scheduled | Docs change rarely; ingest on-demand |
 
-Default suggestion: tickets every 6h + email daily 02:00. Confirm with the user.
+Default suggestion: tickets every 6h + email daily 02:00 (+ chatroom every 6h, host installs only). Confirm with the user.
 
 ## Step 4 — write the cron entries
 
@@ -83,7 +84,10 @@ Construct the cron lines using the wrapper paths under `${CLAUDE_PLUGIN_ROOT}/sc
 # pb-graphiti — keep the graph fresh
 0 */6 * * * ${CLAUDE_PLUGIN_ROOT}/scripts/cron/ingest-tickets.sh
 0 2 * * *   ${CLAUDE_PLUGIN_ROOT}/scripts/cron/ingest-email.sh
+0 */6 * * * ${CLAUDE_PLUGIN_ROOT}/scripts/cron/ingest-chatroom.sh
 ```
+
+If Step 1 detected a DDEV container, drop the `ingest-chatroom.sh` line entirely — it's host-only (see the Step 3 table note) and has no place in a container's crontab.
 
 Show these to the user FIRST. Wait for confirmation: "install? y/n".
 
@@ -96,6 +100,7 @@ Show these to the user FIRST. Wait for confirmation: "install? y/n".
 # pb-graphiti — keep the graph fresh
 0 */6 * * * ${CLAUDE_PLUGIN_ROOT}/scripts/cron/ingest-tickets.sh
 0 2 * * *   ${CLAUDE_PLUGIN_ROOT}/scripts/cron/ingest-email.sh
+0 */6 * * * ${CLAUDE_PLUGIN_ROOT}/scripts/cron/ingest-chatroom.sh
 EOF
 ) | crontab -
 ```

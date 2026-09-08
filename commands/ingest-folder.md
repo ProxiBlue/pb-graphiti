@@ -25,28 +25,38 @@ Default suggestion: **project**, unless the folder name contains "fleet", "globa
 
 Run the ingest script with `--dry-run` so the user sees what would be written before any episodes are created. The plugin ships a Python helper at `${CLAUDE_PLUGIN_ROOT}/scripts/ingest_folder.py`. The MCP URL comes from this plugin's userConfig.
 
+**Always pass `--neo4j-http` (plus `--neo4j-user`/`--neo4j-password`, or the `NEO4J_HTTP_URL`/`NEO4J_USER`/`NEO4J_PASSWORD` env vars) when a Neo4j HTTP endpoint is reachable** — see "Resilience" below for why this isn't optional-in-name-only. Fall back to the plain form only when no Neo4j endpoint is reachable from where the script runs.
+
 ```bash
 python "${CLAUDE_PLUGIN_ROOT}/scripts/ingest_folder.py" \
   --url "${user_config.graphiti_url}" \
   --group-id "<resolved-from-step-1>" \
   --path "$ARGUMENTS" \
+  --neo4j-http "http://localhost:7474" --neo4j-user neo4j --neo4j-password "$NEO4J_PASSWORD" \
   --dry-run
 ```
 
-Show the user the plan output (episode count, group_id, first ~10 episode names). Wait for confirmation: "proceed? y/n".
+Show the user the plan output (episode count, group_id, first ~10 episode names — each tagged `[new]`/`[changed]`/note the "N confirmed already present" count). Wait for confirmation: "proceed? y/n".
 
 ## Step 3 — write
 
-If the user confirmed, re-run without `--dry-run`. The script flushes its dedupe state after every successful write, so Ctrl-C is safe — resume by re-running the same command.
+If the user confirmed, re-run without `--dry-run` (same flags). Report the final summary line (`done: wrote N (M replaced), failed F`) to the user.
 
 ```bash
 python "${CLAUDE_PLUGIN_ROOT}/scripts/ingest_folder.py" \
   --url "${user_config.graphiti_url}" \
   --group-id "<resolved-from-step-1>" \
-  --path "$ARGUMENTS"
+  --path "$ARGUMENTS" \
+  --neo4j-http "http://localhost:7474" --neo4j-user neo4j --neo4j-password "$NEO4J_PASSWORD"
 ```
 
-Report the final summary line (`done: wrote N, failed M`) to the user.
+## Resilience — why `--neo4j-http` matters
+
+`add_memory` returns as soon as an episode is *queued*, not once it's actually processed — graphiti-mcp's queue is in-memory only and discards (never retries) an episode that fails after that point (a container restart, an exhausted API-credit balance, mid-batch). Without `--neo4j-http`, the dedupe state file only knows "the call didn't raise" and will happily skip an episode that was silently lost — a plain re-run looks clean while the graph is actually missing most of the backlog (this happened for real, 2026-09-06: two separate credit exhaustions each dropped hundreds of already-"submitted" episodes, undetected until someone thought to check Neo4j directly).
+
+With `--neo4j-http`, Neo4j itself — not the local state file — decides what's already there: each run fetches the real (name -> uuid) map for this doc tree and only skips a chunk confirmed present. Anything missing (whatever the reason) gets resubmitted automatically. This also makes a monthly re-ingest incremental almost for free: the local state file tracks each position's last-ingested content hash purely to detect a genuinely CHANGED file, deleting the stale episode before submitting the new content — unchanged files cost nothing to re-run against.
+
+First run migrating an existing doc tree onto `--neo4j-http` (no local per-name hash history yet) treats "present in Neo4j, no local record" as confirmed-done and backfills the hash rather than assuming "changed" — it will NOT delete and re-submit your existing corpus the first time you add this flag.
 
 ## Code-heavy doc trees: `--suppress-code-entities`
 

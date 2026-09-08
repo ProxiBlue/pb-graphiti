@@ -5,14 +5,16 @@
         "hooks": [
           {
             "type": "command",
-            "command": "GRAPHITI_URL=\"${user_config.graphiti_url}\" python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/session_start_recall.py\"",
+            "command": "python3",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/session_start_recall.py", "--url", "${user_config.graphiti_url}"],
             "timeout": 15,
             "statusMessage": "Recalling Graphiti context...",
             "async": true
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/session_start_disk_memory_nudge.sh\"",
+            "command": "bash",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/session_start_disk_memory_nudge.sh"],
             "timeout": 5
           }
         ]
@@ -23,7 +25,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "GRAPHITI_URL=\"${user_config.graphiti_url}\" python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/consolidate_hook.py\" precompact",
+            "command": "python3",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/consolidate_hook.py", "precompact", "--url", "${user_config.graphiti_url}"],
             "timeout": 200,
             "statusMessage": "Consolidating session to Graphiti (PreCompact)..."
           }
@@ -35,7 +38,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "GRAPHITI_URL=\"${user_config.graphiti_url}\" python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/consolidate_hook.py\" session-end",
+            "command": "python3",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/consolidate_hook.py", "session-end", "--url", "${user_config.graphiti_url}"],
             "timeout": 200,
             "statusMessage": "Consolidating session to Graphiti (SessionEnd)..."
           }
@@ -47,7 +51,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "GRAPHITI_URL=\"${user_config.graphiti_url}\" python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/consolidate_hook.py\" task-completed",
+            "command": "python3",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/consolidate_hook.py", "task-completed", "--url", "${user_config.graphiti_url}"],
             "timeout": 120,
             "statusMessage": "Consolidating task to Graphiti..."
           }
