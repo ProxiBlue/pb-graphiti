@@ -91,6 +91,33 @@ def resolve_group_id(cwd: str | None) -> str:
     return "host"
 
 
+HEADLESS_MIN_TOOL_USES = 5
+
+
+def headless_skip(path: str) -> tuple[bool, str]:
+    """(True, reason) when the transcript is a headless `claude -p` session
+    that did no real work. Reads the file once; fails open (False) on any error."""
+    try:
+        entry = None
+        tool_uses = 0
+        with open(path, errors="replace") as fh:
+            for line in fh:
+                if entry is None and '"entrypoint"' in line:
+                    try:
+                        entry = json.loads(line).get("entrypoint")
+                    except json.JSONDecodeError:
+                        pass
+                if '"tool_use"' in line:
+                    tool_uses += line.count('"type": "tool_use"') + line.count('"type":"tool_use"')
+        if entry != "sdk-cli":
+            return False, ""
+        if tool_uses >= HEADLESS_MIN_TOOL_USES:
+            return False, ""
+        return True, f"entrypoint=sdk-cli, tool_uses={tool_uses}<{HEADLESS_MIN_TOOL_USES}"
+    except OSError:
+        return False, ""
+
+
 def condense_transcript(path: str) -> str:
     """Reduce a JSONL transcript to its signal layer: user prompts, assistant
     prose, and tool-call markers (names only). Drop tool results / thinking /
@@ -232,6 +259,19 @@ def main(event: str) -> int:
     if not transcript_path or not Path(transcript_path).is_file():
         log("no transcript available; nothing to consolidate")
         return 0
+
+    # --- headless-session gate (2026-09-26) ------------------------------------
+    # Every `claude -p` run (chatroom cron ticks, scheduled extractors) is a
+    # session and fires SessionEnd. Over 26 Aug–26 Sep 2026 that was 1,767
+    # sonnet extraction calls on pps+lcd, nearly all against one-prompt tick
+    # sessions whose reply was "SKIP". Skip sessions whose transcript declares
+    # entrypoint sdk-cli unless they actually did work (>= HEADLESS_MIN_TOOL_USES
+    # tool calls) or the operator forces it via PB_GRAPHITI_CONSOLIDATE_HEADLESS=1.
+    if not os.environ.get("PB_GRAPHITI_CONSOLIDATE_HEADLESS"):
+        skip, why = headless_skip(transcript_path)
+        if skip:
+            log(f"skipping headless session ({why})")
+            return 0
 
     transcript = condense_transcript(transcript_path)
     if not transcript:
