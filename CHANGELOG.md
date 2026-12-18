@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.0
+
+- Fixed: at the Claude usage limit the consolidate hook logged only stderr ("claude exited 1: ") and then "nothing worth saving", so the session was lost. The CLI puts its limit line on stdout. Now the hook reads both streams (host-tickets #20).
+- Added: usage-limit spool. On a limit, or while `$CLAUDE_CONFIG_DIR/state/usage-paused` is in force, the payload goes to `~/.pb-graphiti/spool/` (dir 0700, files 0600) and the log says "deferred (limit)". The next successful extraction drains up to 3 spooled sessions of the same account. Same pause flag as claude-skills-central `claude-usage-gate.sh`.
+- Changed: a failed extraction logs "extraction failed (...)", not "nothing worth saving".
+
 ## 0.16.0
 
 - Added: `scripts/cron/ingest-sessions-map.sh`, one cron line for many projects. It loops a `<transcript-root>|<project-glob>|<group_id>` map over `ingest-sessions.sh`, with a state file per group, a per-run chunk budget (`PB_SESSIONS_BUDGET`), one log line per entry, failures that don't stop the loop, a skip while the graphiti queue is still processing, and an UNMAPPED report for transcript dirs no entry covers. Group `-` skips an entry on purpose.
