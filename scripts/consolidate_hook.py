@@ -67,6 +67,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import usage_spool  # noqa: E402  (host-tickets #20: limit pause + spool)
+
+DRAIN_MAX = 3                     # spooled sessions caught up per successful run
+
 DEFAULT_URL = "http://localhost:8765/mcp"
 DEFAULT_MODEL = "sonnet"          # override via PB_GRAPHITI_CONSOLIDATION_MODEL
 CLAUDE_TIMEOUT = 150              # seconds for the headless extraction call
@@ -257,9 +261,11 @@ Output a JSON array. Each element:
 === END TRANSCRIPT ==="""
 
 
-def run_claude(prompt: str) -> str:
+def run_claude(prompt: str) -> tuple[str, str]:
     """Headless extraction. Recursion-guarded so the nested session's own
-    hooks cannot re-invoke this script."""
+    hooks cannot re-invoke this script. Returns (status, text): status is
+    ok | limited | error. On a non-zero exit the CLI often puts its message
+    on STDOUT (the usage-limit line does), so both streams are checked."""
     model = os.environ.get("PB_GRAPHITI_CONSOLIDATION_MODEL", DEFAULT_MODEL)
     env = {**os.environ, "PB_GRAPHITI_HOOK_ACTIVE": "1"}
     try:
@@ -268,15 +274,15 @@ def run_claude(prompt: str) -> str:
             capture_output=True, text=True, timeout=CLAUDE_TIMEOUT, env=env,
         )
     except FileNotFoundError:
-        log("claude binary not on PATH — cannot extract")
-        return ""
+        return "error", "claude binary not on PATH"
     except subprocess.TimeoutExpired:
-        log("extraction timed out")
-        return ""
+        return "error", "extraction timed out"
     if r.returncode != 0:
-        log(f"claude exited {r.returncode}: {r.stderr.strip()[:200]}")
-        return ""
-    return r.stdout.strip()
+        msg = " | ".join(x for x in (r.stderr.strip(), r.stdout.strip()) if x)
+        if usage_spool.is_limit_text(msg):
+            return "limited", msg[:200]
+        return "error", f"claude exited {r.returncode}: {msg[:200]}"
+    return "ok", r.stdout.strip()
 
 
 def parse_episodes(text: str) -> list[dict]:
@@ -308,7 +314,22 @@ def main(event: str, detached: bool = False) -> int:
     if event not in EVENTS:
         log(f"unknown event {event!r}")
         return 0
-    cap, tag = EVENTS[event]
+
+    if detached:
+        # Pop it so the nested `claude -p` does not inherit the payload.
+        raw = os.environ.pop(PAYLOAD_ENV, "")
+    else:
+        try:
+            raw = sys.stdin.read()
+        except (OSError, ValueError):
+            raw = ""
+        if not os.environ.get("PB_GRAPHITI_CONSOLIDATE_SYNC"):
+            spawned = spawn_detached(event, raw)
+            if spawned:
+                pid, path = spawned
+                log(f"{event}: detached worker pid {pid}; log {path or 'discarded'}")
+                return 0
+            # spawn failed: fall through and run inline (old behaviour)
 
     if detached:
         # Pop it so the nested `claude -p` does not inherit the payload.
@@ -330,7 +351,69 @@ def main(event: str, detached: bool = False) -> int:
         payload = json.loads(raw or "{}")
     except (json.JSONDecodeError, ValueError):
         payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
 
+    _LOG_CTX = f" {event} {str(payload.get('session_id', 'unknown'))[:8]} pid {os.getpid()}"
+    if detached:
+        log(f"start (reason={payload.get('reason', '-')})")
+
+    # --- usage limit (host-tickets #20) ---------------------------------------
+    # While the account is paused, do not call claude at all: spool and leave.
+    resets = usage_spool.paused()
+    if resets:
+        defer(event, payload, f"flag until {fmt_ts(resets)}")
+        return 0
+
+    status = consolidate(event, payload)
+    if status == "limited":
+        return 0
+    if status in ("written", "empty"):
+        drain()
+    return 0
+
+
+def fmt_ts(epoch: int) -> str:
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+
+
+def defer(event: str, payload: dict, why: str) -> None:
+    if not payload.get("transcript_path"):
+        log(f"deferred (limit) {why}; no transcript, nothing spooled")
+        return
+    p = usage_spool.spool(event, payload)
+    log(f"deferred (limit) {why}; spooled {p.name if p else 'FAILED'}")
+
+
+def drain() -> None:
+    """Catch up sessions spooled while the account was limited. Runs only
+    after an extraction succeeded, i.e. the limit has cleared."""
+    global _LOG_CTX
+    items = usage_spool.pending()
+    if not items:
+        return
+    ctx, done = _LOG_CTX, 0
+    for path, item in items[:DRAIN_MAX]:
+        ev, payload = item.get("event"), item.get("payload") or {}
+        if ev not in EVENTS:
+            path.unlink(missing_ok=True)
+            continue
+        _LOG_CTX = f" {ev} {str(payload.get('session_id', 'unknown'))[:8]} pid {os.getpid()} drain"
+        status = consolidate(ev, payload, spooled=True)
+        if status == "limited":
+            break                     # flag set again; file stays for next time
+        path.unlink(missing_ok=True)
+        done += 1
+    _LOG_CTX = ctx
+    left = len(items) - done
+    log(f"drained {done} spooled session(s); {left} left")
+
+
+def consolidate(event: str, payload: dict, spooled: bool = False) -> str:
+    """Extract + write one session. Returns written | empty | limited |
+    error | skipped. On limited the payload is spooled (unless it already is)
+    and the pause flag is set."""
+    cap, tag = EVENTS[event]
     transcript_path = payload.get("transcript_path")
     session_id = payload.get("session_id", "unknown")
     _LOG_CTX = f" {event} {str(session_id)[:8]} pid {os.getpid()}"
@@ -341,7 +424,7 @@ def main(event: str, detached: bool = False) -> int:
 
     if not transcript_path or not Path(transcript_path).is_file():
         log("no transcript available; nothing to consolidate")
-        return 0
+        return "skipped"
 
     # --- headless-session gate (2026-09-26) ------------------------------------
     # Every `claude -p` run (chatroom cron ticks, scheduled extractors) is a
@@ -354,27 +437,38 @@ def main(event: str, detached: bool = False) -> int:
         skip, why = headless_skip(transcript_path)
         if skip:
             log(f"skipping headless session ({why})")
-            return 0
+            return "skipped"
 
     transcript = condense_transcript(transcript_path)
     if not transcript:
         log("transcript empty after condense")
-        return 0
+        return "skipped"
 
     group_id = resolve_group_id(cwd)
     prompt = build_prompt(event, cap, group_id, transcript, task_meta)
-    episodes = parse_episodes(run_claude(prompt))
+    status, text = run_claude(prompt)
+    if status == "limited":
+        resets = usage_spool.mark_limited(text)
+        if spooled:
+            log(f"deferred (limit) until {fmt_ts(resets)}; stays spooled")
+        else:
+            defer(event, payload, f"until {fmt_ts(resets)}: {text[:80]}")
+        return "limited"
+    if status == "error":
+        log(f"extraction failed ({text})")
+        return "error"
+    episodes = parse_episodes(text)
 
     if not episodes:
         log("nothing worth saving")
-        return 0
+        return "empty"
 
     # --- deterministic write over HTTP -----------------------------------
     try:
         from graphiti_client import GraphitiClient, GraphitiError
     except ImportError:
         log("graphiti_client import failed; cannot write")
-        return 0
+        return "error"
 
     url = os.environ.get("GRAPHITI_URL", DEFAULT_URL)
     client = GraphitiClient(url)
@@ -382,7 +476,7 @@ def main(event: str, detached: bool = False) -> int:
         client.initialize()  # opens the MCP session (captures Mcp-Session-Id)
     except GraphitiError as exc:
         log(f"graphiti unreachable ({exc}); {len(episodes)} episode(s) dropped")
-        return 0
+        return "error"
     now_iso = datetime.now(timezone.utc).isoformat()
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if event == "task-completed" and task_meta:
@@ -418,7 +512,8 @@ def main(event: str, detached: bool = False) -> int:
         log(f"consolidated {written} episode(s) to {', '.join(sorted(groups))}")
     else:
         log("extraction produced episodes but all writes failed")
-    return 0
+        return "error"
+    return "written"
 
 
 if __name__ == "__main__":
