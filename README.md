@@ -191,11 +191,13 @@ Facts the hook writes: decisions with rationale, project quirks, incident root c
 
 Mirrors PreCompact's behaviour but fires when the session closes regardless of whether compaction happened. This is the primary write path for sessions on 1M-context models where PreCompact stays dormant. Same 8-episode cap, same triage criteria. Citation: `claude-code-session://<session_id> [session-end <YYYY-MM-DD>]`.
 
+**Detached worker (0.15.3+).** Claude Code limits SessionEnd hooks to `max(1.5s, min(largest SessionEnd timeout in a settings file, 60s))`. Plugin hook timeouts are not counted, so the `timeout: 200` in `hooks/hooks.json` does nothing. With no settings-file SessionEnd hook, the limit is 1.5s and the `claude -p` extraction (5s+) was cancelled every time. `consolidate_hook.py` therefore reads the payload, re-execs itself as a detached child and returns in about 30ms, for PreCompact, SessionEnd and TaskCompleted alike. The child does the extraction and the write and logs to `${PB_GRAPHITI_HOME:-~/.pb-graphiti}/logs/consolidate.log` (rotated at 1MB), because hook stdout is discarded at exit. Set `PB_GRAPHITI_CONSOLIDATE_SYNC=1` to run in-process for debugging. SessionEnd also fires on `/clear` and resume.
+
 If a session does hit compaction AND then terminates, both PreCompact and SessionEnd may fire — the SessionEnd handler is instructed to skip facts already consolidated by an earlier PreCompact in the same session to avoid duplicates.
 
 ### SubagentStop hook — per-subagent decision capture
 
-Fires every time a `Task` tool subagent returns to its parent session. Captures decisions made by gitnexus-reviewer, tdd-worker, standards-enforcer, devils-advocate, and security-trio agents that would otherwise vanish (HCF plan-tasks change file state, not Claude Code's TaskUpdate, so the TaskCompleted hook doesn't fire on them).
+Fires every time a `Task` tool subagent returns to its parent session. Captures decisions made by codegraph-reviewer, tdd-worker, standards-enforcer, devils-advocate, and security-trio agents that would otherwise vanish (HCF plan-tasks change file state, not Claude Code's TaskUpdate, so the TaskCompleted hook doesn't fire on them).
 
 Strict 2-episode cap per fire (subagent fires are frequent — over-writing here clogs the graph). Hard triage: pure-lookup subagents (Explore, general-purpose for read-only enumeration) exit `nothing worth saving`; clean PASS verdicts from reviewers also exit. Only writes when the subagent surfaced a non-obvious finding, a pushback that drove a change, a vendor verdict, or a runbook step learned the hard way.
 
@@ -255,13 +257,13 @@ Use for:
 - **Meeting transcripts** (export as markdown first)
 - **PRDs / ADRs / specs**
 - **Internal wikis, runbooks, postmortems**
-- **Module documentation** — pair with GitNexus: GitNexus indexes the code structure, Graphiti indexes the *why* (purpose, design notes, integration intent from each module's README.md). Example:
+- **Module documentation** — pair with pb-codegraph: pb-codegraph indexes the code structure, Graphiti indexes the *why* (purpose, design notes, integration intent from each module's README.md). Example:
   ```
   /pb-graphiti:ingest-folder app/code --include 'README*.md,readme.md,*.md' --group-id <project-id>
   ```
   Future sessions then recall "we have module X in project Y that does Z" without re-reading the codebase.
 
-**Code-heavy doc trees:** pass `--suppress-code-entities` when ingesting a project's `docs/` tree where the content references many NPM / Composer packages, file paths, class names, or infrastructure components. Without it, the graph fills with low-value Component nodes (express, body-parser, nginx, php-fpm, etc.) that duplicate what GitNexus already indexes. The flag is OFF by default because ADR-style docs may legitimately treat code refs as concepts ("we chose class X over class Y because..."). When ON: NPM/Composer packages, file paths, function/method names, and generic infra refs are dropped — but business vendors with intent (Cliniko, Stripe, Telnyx, etc.) and vendor verdicts stay.
+**Code-heavy doc trees:** pass `--suppress-code-entities` when ingesting a project's `docs/` tree where the content references many NPM / Composer packages, file paths, class names, or infrastructure components. Without it, the graph fills with low-value Component nodes (express, body-parser, nginx, php-fpm, etc.) that duplicate what pb-codegraph already indexes. The flag is OFF by default because ADR-style docs may legitimately treat code refs as concepts ("we chose class X over class Y because..."). When ON: NPM/Composer packages, file paths, function/method names, and generic infra refs are dropped — but business vendors with intent (Cliniko, Stripe, Telnyx, etc.) and vendor verdicts stay.
 
 ### `/pb-graphiti:ingest-email <address> --since YYYY-MM-DD`
 
@@ -361,7 +363,7 @@ Magento-aware module-doc ingest — the recommended path for capturing project m
 - README.md / readme.md content (if present)
 - CHANGELOG.md head (last 5 entries, if present)
 
-**Deliberately excluded — GitNexus owns these:** di.xml preferences, plugin targets, events.xml observers. Putting class wiring into Graphiti creates hundreds of Component nodes per project — graph noise that duplicates GitNexus's structural index. Keep the layers clean: GitNexus = code structure (symbols, callers, signatures); pb-graphiti = the *why* (purpose, design rationale, vendor verdicts from READMEs and changelogs).
+**Deliberately excluded — pb-codegraph owns these:** di.xml preferences, plugin targets, events.xml observers. Putting class wiring into Graphiti creates hundreds of Component nodes per project — graph noise that duplicates pb-codegraph's structural index. Keep the layers clean: pb-codegraph = code structure (symbols, callers, signatures); pb-graphiti = the *why* (purpose, design rationale, vendor verdicts from READMEs and changelogs).
 
 Each episode's `source_description` is the module's `file://` URI, so recalled facts cite back to the exact module directory.
 
@@ -407,7 +409,7 @@ A 56 MB / 3,300-line session collapses to ~10 chunks of pure conversation. Graph
 | `--settle-minutes N` | Skip sessions modified within N min — never half-ingest a live session; `$CLAUDE_SESSION_ID` always skipped | 30 |
 | `--min-user-turns N` | Skip trivial sessions with fewer than N real prompts | 2 |
 | `--include-sidechains` | Also condense subagent turns (more coverage, more noise) | OFF |
-| `--keep-code-entities` | Do NOT suppress Component extraction; transcripts are path/class-dense so suppression is ON by default (GitNexus owns those) | suppress |
+| `--keep-code-entities` | Do NOT suppress Component extraction; transcripts are path/class-dense so suppression is ON by default (pb-codegraph owns those) | suppress |
 | `--max-sessions N` | Cap sessions per run | 0 (no cap) |
 
 **Scope discipline matters most here.** Transcripts are keyed by the cwd they ran in, so a project's sessions belong in that project's scope — map its dir (Claude Code replaces `/` with `-`, e.g. `~/workspace/ittools/lcdscreen` → `--project=-home-lucas-workspace-ittools-lcdscreen*`) to `--group-id lcdscreen`. Use `--group-id fleet` only for host-level sessions under `-home-lucas`. Never fold every project into one scope.
@@ -476,11 +478,24 @@ Recommended schedule:
 # Daily at 02:00 — email volume is steady, daily is enough; off-hours so it doesn't compete with day work
 0 2 * * *   /path/to/pb-graphiti/scripts/cron/ingest-email.sh
 
-# Nightly, per project — condense yesterday's session transcripts (host crontab only).
-# One line per project: pair a project-dir glob with the graphiti scope it maps to.
-30 2 * * * PB_GRAPHITI_GROUP_ID=lcdscreen PB_SESSIONS_PROJECT='-home-lucas-workspace-ittools-lcdscreen*' /path/to/pb-graphiti/scripts/cron/ingest-sessions.sh
-45 2 * * * PB_GRAPHITI_GROUP_ID=fleet     PB_SESSIONS_PROJECT='-home-lucas'                              /path/to/pb-graphiti/scripts/cron/ingest-sessions.sh
+# Nightly — condense session transcripts (host crontab only). ONE line: the map loop
+# runs ingest-sessions.sh per `<transcript-root>|<project-glob>|<group_id>` map entry,
+# so every project lands in its own group. DDEV container sessions are on host disk at
+# <project>/.ddev/claude-code/.claude/projects. PB_SESSIONS_BUDGET caps new chunks per
+# run (newest sessions first); it skips the run while the graphiti queue is still busy.
+20 3 * * * PB_SESSIONS_MAP=$HOME/.pb-graphiti/sessions.map PB_SESSIONS_BUDGET=60 /path/to/pb-graphiti/scripts/cron/ingest-sessions-map.sh
 ```
+
+Map example (host shell sessions go to `host`, never `fleet`; group `-` = skip on purpose):
+
+```
+~/.claude/projects|-home-lucas|host
+~/.claude/projects|-home-lucas-workspace-ittools-lcdscreen-mageos*|lcd-mageos
+~/workspace/ittools/lcdscreen_mageos/.ddev/claude-code/.claude/projects|-var-www-html*|lcd-mageos
+~/.claude/projects|-tmp-rule-evals-*|-
+```
+
+Claude Code deletes transcripts after `cleanupPeriodDays` (default 30), so a backlog older than that is gone. Each chunk is one graphiti episode (about 12 LLM calls), so size the budget to what the extraction backend can finish before the nightly backup stops Neo4j.
 
 ### Inside a DDEV container
 
@@ -508,7 +523,7 @@ In-container vs host:
 | `ingest-magento-modules` | manual, after `composer update` or new module ships | Modules change rarely |
 | `ingest-folder` | manual | Doc folders update on git push; rerun when something major lands |
 | `ingest-slack` | manual (no live API ingest yet) | Current implementation needs a workspace export `.zip`; live API integration is future work |
-| `ingest-sessions` | nightly 02:30, host only, one line per project | Transcripts accumulate daily; 30-min settle window skips live sessions; host-side (transcripts aren't in containers) |
+| `ingest-sessions` | nightly, host only, ONE map-loop line (`ingest-sessions-map.sh`) | Transcripts accumulate daily; 30-min settle window skips live sessions; container transcripts are on host disk under `.ddev/claude-code/.claude/projects` |
 
 ### Logs and state
 
@@ -1014,7 +1029,7 @@ For programmatic use (the HTTP API at `/db/neo4j/tx/commit`), there's no implici
 
 ## Companion plugins / related work
 
-- [`pb-gitnexus`](https://github.com/proxiblue/pb-gitnexus) — structural code graph (gitnexus) for Magento / Mage-OS. Pairs well: gitnexus = code structure, pb-graphiti = domain knowledge.
+- `pb-codegraph` — structural code graph (MIT engine + Magento augmenter) for Magento / Mage-OS. Pairs well: codegraph = code structure, graphiti = domain knowledge.
 - Built-in Claude Code auto-memory — keep using it for hard rules.
 
 ## Attributions & licensing

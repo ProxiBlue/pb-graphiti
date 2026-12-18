@@ -248,15 +248,20 @@ def pack_chunks(turns: list[str], target_words: int) -> list[str]:
 
 
 def iter_sessions(root: Path, project_glob: str | None) -> Iterable[tuple[str, Path]]:
-    """Yield (project_dir_name, jsonl_path) for each session transcript."""
-    for proj in sorted(root.iterdir()):
+    """Yield (project_dir_name, jsonl_path) for each session transcript,
+    newest (by mtime) first, so a capped run (--max-chunks / --max-sessions)
+    always takes the freshest material and the backlog trickles in after."""
+    found: list[tuple[float, str, Path]] = []
+    for proj in root.iterdir():
         if not proj.is_dir():
             continue
         if project_glob and not fnmatch.fnmatch(proj.name, project_glob):
             continue
-        for f in sorted(proj.glob("*.jsonl")):
+        for f in proj.glob("*.jsonl"):
             if f.is_file():
-                yield proj.name, f
+                found.append((f.stat().st_mtime, proj.name, f))
+    for _mtime, name, f in sorted(found, key=lambda t: (t[0], t[2].name), reverse=True):
+        yield name, f
 
 
 def main() -> int:
@@ -281,10 +286,14 @@ def main() -> int:
                     help="Do NOT suppress code-structural entity extraction. Default is to "
                          "SUPPRESS (excluded_entity_types=['Component']) because session "
                          "transcripts are dense with file paths, class names and package refs "
-                         "that GitNexus already indexes — extracting them here just floods the "
+                         "that pb-codegraph already indexes — extracting them here just floods the "
                          "domain graph. Pass this only if you specifically want them.")
     ap.add_argument("--max-sessions", type=int, default=0,
-                    help="Cap number of sessions processed this run (0 = no cap)")
+                    help="Cap sessions that contribute NEW chunks this run (0 = no cap). "
+                         "Fully-ingested sessions do not count, so a capped backfill advances.")
+    ap.add_argument("--max-chunks", type=int, default=0,
+                    help="Cap NEW chunks submitted this run (0 = no cap). Newest sessions first; "
+                         "the rest is picked up by later runs via the dedupe state.")
     ap.add_argument("--dry-run", action="store_true", help="Plan only, do not write")
     ap.add_argument("--reingest", action="store_true", help="Ignore dedupe state, re-write everything")
     ap.add_argument("--state-file", default=STATE_FILE, help=f"Dedupe state file (default: {STATE_FILE} in CWD)")
@@ -312,8 +321,9 @@ def main() -> int:
     seen = set(state.get(args.group_id, []))
 
     plan: list[dict] = []
-    skipped_live = skipped_small = skipped_old = 0
+    skipped_live = skipped_small = skipped_old = skipped_done = 0
     sessions_considered = 0
+    capped = ""
 
     for proj_name, f in iter_sessions(root, args.project):
         session_id = f.stem
@@ -333,18 +343,29 @@ def main() -> int:
             skipped_small += 1
             continue
 
-        sessions_considered += 1
-        if args.max_sessions and sessions_considered > args.max_sessions:
-            sessions_considered -= 1
+        chunks = pack_chunks(turns, args.target_words)
+        new_chunks = []
+        for idx, body in enumerate(chunks):
+            h = chunk_hash(session_id, idx, body)
+            if h not in seen:
+                new_chunks.append((idx, body, h))
+        if not new_chunks:
+            skipped_done += 1
+            continue
+        if args.max_sessions and sessions_considered >= args.max_sessions:
+            capped = f"--max-sessions {args.max_sessions}"
             break
+        if args.max_chunks and len(plan) >= args.max_chunks:
+            capped = f"--max-chunks {args.max_chunks}"
+            break
+        sessions_considered += 1
 
         ref_time = first_ts or mtime.isoformat()
         source_uri = f"claude-session://{proj_name}/{session_id}"
-        chunks = pack_chunks(turns, args.target_words)
-        for idx, body in enumerate(chunks):
-            h = chunk_hash(session_id, idx, body)
-            if h in seen:
-                continue
+        for idx, body, h in new_chunks:
+            if args.max_chunks and len(plan) >= args.max_chunks:
+                capped = f"--max-chunks {args.max_chunks}"
+                break
             cited_body = f"Source: {source_uri} (chunk {idx})\n\n{body}"
             # A readable, stable name: project + short session id + chunk.
             name = f"session {session_id[:8]} @ {proj_name}#{idx}"[:120]
@@ -355,6 +376,8 @@ def main() -> int:
                 "source_description": source_uri,
                 "reference_time": ref_time,
             })
+        if capped:
+            break
 
     print(
         f"plan: {len(plan)} chunk(s) from {sessions_considered} session(s) "
@@ -362,8 +385,10 @@ def main() -> int:
     )
     print(
         f"  skipped: {skipped_live} live/settling, {skipped_small} too-small, "
-        f"{skipped_old} before --since"
+        f"{skipped_old} before --since, {skipped_done} already ingested"
     )
+    if capped:
+        print(f"  capped by {capped}; remaining chunks go to the next run")
     if args.dry_run:
         for ep in plan[:12]:
             print(f"  - {ep['name']} ({len(ep['body'].split())} words)")
@@ -409,7 +434,7 @@ def main() -> int:
             "names, NPM/Composer/pip package names, environment-variable names, "
             "shell commands, or generic infra runtimes (nginx, php-fpm, Docker) "
             "UNLESS a business decision is being made ABOUT one. Those belong in "
-            "the code-graph index (GitNexus), not the domain graph. DO still "
+            "the code-graph index (pb-codegraph), not the domain graph. DO still "
             "extract key business vendors and any tool that has a VERDICT attached."
         )
 

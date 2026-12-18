@@ -25,7 +25,11 @@ ingestion must resolve scope deterministically, not by asking or guessing.
 Scope resolution (in order):
   1. Zero non-host/host-auto participants involved -> scope "host"
   2. Exactly one container-<project> participant, and the subject/body does
-     NOT carry a fleet-wide signal -> scope "project=<project>"
+     NOT carry a fleet-wide signal -> that project's group id (bare id, e.g.
+     "pdftovec"; worktree ticket containers like pvcpipesupplies-380 fold into
+     "pvcpipesupplies"). 0.16.0 fix: this used to return the literal label
+     "project=<id>", which graphiti-mcp rejects, so every single-project thread
+     was dropped while the dedupe state marked it done.
   3. More than one distinct project participant, OR a fleet-wide signal
      phrase in subject/body -> scope "fleet"
   4. Anything else (shouldn't happen given 1-3 are exhaustive) -> "host"
@@ -114,8 +118,15 @@ def is_noise_subject(subject: str, extra_patterns: list[str]) -> bool:
     return any(p.lower() in s for p in DEFAULT_NOISE_PATTERNS + extra_patterns)
 
 
+def project_group(pid: str) -> str:
+    """container-<pid> -> graphiti group id: lowercase, worktree-per-ticket suffix
+    (-<digits>) dropped so ticket worktrees share the project graph, pps alias."""
+    pid = re.sub(r"-\d+$", "", pid.lower())
+    return {"pps": "pvcpipesupplies"}.get(pid, pid)
+
+
 def resolve_scope(thread: dict) -> str:
-    """Return 'host' or 'fleet' or 'project=<id>'. See module docstring."""
+    """Return 'host', 'fleet' or a project group id. See module docstring."""
     participants: set[str] = set()
     participants.add(thread.get("created_by", ""))
     participants.update(thread.get("recipients", []) or [])
@@ -132,7 +143,7 @@ def resolve_scope(thread: dict) -> str:
             # Fleet convention: container ids are already lowercased project
             # ids (feedback_graphiti_lowercase_group_ids.md) — no alias
             # table needed.
-            projects.add(m.group(1))
+            projects.add(project_group(m.group(1)))
 
     haystack = thread.get("subject", "") + " " + " ".join(
         m.get("body", "") for m in thread.get("messages", [])
@@ -142,7 +153,7 @@ def resolve_scope(thread: dict) -> str:
     if not projects:
         return "host"
     if len(projects) == 1 and not fleet_signal:
-        return f"project={next(iter(projects))}"
+        return next(iter(projects))
     return "fleet"
 
 
@@ -181,6 +192,11 @@ def main() -> int:
     ap.add_argument("--include-code-entities", action="store_true",
                      help="Allow Graphiti to extract file paths / class names as Component entities. Default OFF.")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--only-hashes", default=None,
+                    help="JSON file {group: [hash, ...]}: plan ONLY threads whose dedupe hash is listed "
+                         "(recovery of threads the dedupe state marked done but graphiti never got).")
+    ap.add_argument("--max-threads", type=int, default=0,
+                    help="Cap threads written this run (0 = no cap); the rest go to the next run.")
     ap.add_argument("--reingest", action="store_true")
     ap.add_argument("--state-file", default=STATE_FILE)
     args = ap.parse_args()
@@ -212,6 +228,10 @@ def main() -> int:
     ]
     print(f"  {len(candidates)}/{len(threads)} acked thread(s) survive the noise filter", file=sys.stderr)
 
+    only: set[str] | None = None
+    if args.only_hashes:
+        only = {h for hs in json.loads(Path(args.only_hashes).read_text()).values() for h in hs}
+
     plan: list[dict] = []
     skipped_dedup = 0
     for t in candidates:
@@ -226,6 +246,8 @@ def main() -> int:
         body = build_episode_body(full)
         h = hashlib.sha256(f"{tid}:{body[:500]}".encode("utf-8")).hexdigest()[:16]
 
+        if only is not None and h not in only:
+            continue
         if h in seen_by_group.get(scope, set()):
             skipped_dedup += 1
             continue
@@ -239,6 +261,9 @@ def main() -> int:
             "reference_time": full.get("created_at"),
         })
 
+    if args.max_threads and len(plan) > args.max_threads:
+        print(f"  capped by --max-threads {args.max_threads}; {len(plan) - args.max_threads} left for the next run")
+        plan = plan[: args.max_threads]
     if skipped_dedup:
         print(f"  {skipped_dedup} already ingested (dedup)", file=sys.stderr)
 
@@ -278,7 +303,7 @@ def main() -> int:
             "DO NOT extract as entities: PHP class names (anything resembling "
             "Magento\\Foo\\Bar or Vendor\\Module\\Class), file paths "
             "(*.php, *.phtml, *.ini, paths with slashes), function/method names. "
-            "Those belong in GitNexus/pb-codegraph, not Graphiti."
+            "Those belong in pb-codegraph, not Graphiti."
         )
 
     written = 0

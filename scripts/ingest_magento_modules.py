@@ -11,12 +11,12 @@ human-readable intent of the module — no wiring, no class relations:
   - README.md content (if present)
   - CHANGELOG.md head (if present, last ~5 entries)
 
-DELIBERATELY EXCLUDED — let GitNexus handle these:
+DELIBERATELY EXCLUDED — let pb-codegraph handle these:
   - di.xml preferences / plugin targets (class-level wiring)
   - events.xml observers (class-level wiring)
   - any other code-relationship info
 
-Pairs with GitNexus: GitNexus indexes code structure & wiring; this captures
+Pairs with pb-codegraph: pb-codegraph indexes code structure & wiring; this captures
 the "why" — design rationale, business purpose, vendor verdicts that live
 in READMEs and changelogs. Recall surfaces "we have module X in project Y
 that does Z" without re-reading the codebase.
@@ -274,7 +274,7 @@ def main() -> int:
     failed = 0
     # Steer Graphiti's entity extraction away from code references. We want
     # only the human-readable concepts (vendor names, business features),
-    # not class names / file paths / Magento core refs — GitNexus indexes
+    # not class names / file paths / Magento core refs — pb-codegraph indexes
     # all of that structurally.
     NO_CODE_INSTRUCTIONS = (
         "Extract ONLY proper-noun concepts: vendor / 3rd-party module names "

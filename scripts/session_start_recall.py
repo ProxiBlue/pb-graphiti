@@ -65,8 +65,10 @@ def resolve_project_id(cwd: Path) -> str | None:
             text=True,
             timeout=2,
         )
-        if result.returncode == 0:
-            return Path(result.stdout.strip()).name.lower()
+        top = result.stdout.strip()
+        # A git repo AT $HOME (dotfiles) is the host shell -> host scope.
+        if result.returncode == 0 and top and Path(top) != Path.home():
+            return Path(top).name.lower()
     except (subprocess.SubprocessError, FileNotFoundError):
         pass
     return None

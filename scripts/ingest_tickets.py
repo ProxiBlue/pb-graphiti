@@ -188,7 +188,7 @@ def main() -> int:
     ap.add_argument("--include-bots", action="store_true",
                     help="Include comments from bot accounts (dependabot etc.). Default OFF.")
     ap.add_argument("--include-code-entities", action="store_true",
-                    help="Allow Graphiti to extract file paths / class names as Component entities. Default OFF — code refs belong in GitNexus, not here.")
+                    help="Allow Graphiti to extract file paths / class names as Component entities. Default OFF — code refs belong in pb-codegraph, not here.")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--reingest", action="store_true")
     ap.add_argument("--state-file", default=STATE_FILE)
@@ -325,7 +325,7 @@ def main() -> int:
         return 1
 
     # By default, suppress extraction of code references — tickets are full of
-    # file paths and class names but those belong in GitNexus, not Graphiti.
+    # file paths and class names but those belong in pb-codegraph, not Graphiti.
     extract_kwargs: dict = {}
     if not args.include_code_entities:
         extract_kwargs["excluded_entity_types"] = ["Component"]
@@ -351,7 +351,7 @@ def main() -> int:
             "Magento\\Foo\\Bar or Vendor\\Module\\Class), file paths "
             "(*.php, *.xml, *.js, paths with slashes), function/method names, "
             "issue numbers as bare identifiers, or Magento core module names "
-            "like 'Magento_Catalog'. Those belong in GitNexus, not Graphiti."
+            "like 'Magento_Catalog'. Those belong in pb-codegraph, not Graphiti."
         )
 
     written = 0

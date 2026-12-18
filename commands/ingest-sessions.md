@@ -59,12 +59,12 @@ Dropped: thinking blocks, tool_use arguments, tool_result bodies, `isMeta` messa
 
 - **Live-session guard:** sessions modified within `--settle-minutes` (default 30) are skipped, and `$CLAUDE_SESSION_ID` (the current session) is always skipped — a still-being-written transcript is never half-ingested.
 - **Triviality filter:** sessions with fewer than `--min-user-turns` (default 2) real prompts are skipped.
-- **Code-entity suppression is ON by default** (`excluded_entity_types=['Component']`) — transcripts are dense with file paths, class names and package refs that GitNexus already indexes. Pass `--keep-code-entities` only if you specifically want them in the domain graph.
+- **Code-entity suppression is ON by default** (`excluded_entity_types=['Component']`) — transcripts are dense with file paths, class names and package refs that pb-codegraph already indexes. Pass `--keep-code-entities` only if you specifically want them in the domain graph.
 
 ## Notes
 
 - `--include-sidechains` also condenses subagent turns (more coverage, more noise). Default OFF.
 - `--target-words` default 1200 per chunk; whole turns are never split across chunks.
 - Reference time on each episode = the first real user-prompt timestamp of that session (bi-temporal: when the work actually happened, not when ingested).
-- State file `.pb-graphiti-ingest.json` in the CURRENT cwd, keyed by group_id. `--reingest` forces a full re-write. `--max-sessions N` caps a run.
-- For unattended runs use the cron wrapper at `${CLAUDE_PLUGIN_ROOT}/scripts/cron/ingest-sessions.sh` (host crontab only — transcripts are host-side).
+- State file `.pb-graphiti-ingest.json` in the CURRENT cwd, keyed by group_id. `--reingest` forces a full re-write. `--max-chunks N` / `--max-sessions N` cap the NEW work in a run (newest sessions first; already-ingested sessions do not count).
+- For unattended runs use the cron wrapper at `${CLAUDE_PLUGIN_ROOT}/scripts/cron/ingest-sessions.sh` (host crontab only — transcripts are host-side), or `ingest-sessions-map.sh` for many projects from one cron line.

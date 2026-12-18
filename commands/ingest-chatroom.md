@@ -62,6 +62,6 @@ Container ids are already lowercase project ids fleet-wide (see `feedback_graphi
 
 ## Notes
 
-- Suppresses `Component` entity extraction by default (chat threads reference file paths/class names heavily; those belong in GitNexus/pb-codegraph). Override with `--include-code-entities`.
+- Suppresses `Component` entity extraction by default (chat threads reference file paths/class names heavily; those belong in pb-codegraph). Override with `--include-code-entities`.
 - Dedupe state file: `.pb-graphiti-chatroom-ingest.json` by default (cron wrapper points it at `~/.pb-graphiti/state/chatroom.json`). Hash includes thread id + a body-prefix slice — a thread that gets a new reply after being re-acked produces a new episode (intentional, same as tickets).
 - A project with graphiti disabled (e.g. ntotankm1 at time of writing) fails that one `add_memory` call with `GraphitiError`, logged and skipped — the run continues, doesn't abort.

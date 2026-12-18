@@ -196,7 +196,7 @@ def main() -> int:
     ap.add_argument("--min-day-messages", type=int, default=3,
                     help="Drop days with fewer than N surviving messages after per-message filters (default 3)")
     ap.add_argument("--include-code-entities", action="store_true",
-                    help="Allow extraction of file paths / class names as Component entities. Default OFF — code belongs in GitNexus.")
+                    help="Allow extraction of file paths / class names as Component entities. Default OFF — code belongs in pb-codegraph.")
     # --- IO / dedupe ---
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--reingest", action="store_true")
@@ -353,7 +353,7 @@ def main() -> int:
             "DO NOT extract as entities: PHP class names (anything resembling "
             "Magento\\Foo\\Bar or Vendor\\Module\\Class), file paths, function/method "
             "names, error messages as standalone entities, or URLs as entities. "
-            "Code-structural detail belongs in GitNexus, not Graphiti."
+            "Code-structural detail belongs in pb-codegraph, not Graphiti."
         )
 
     written = 0

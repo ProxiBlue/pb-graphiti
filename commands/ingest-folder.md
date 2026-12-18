@@ -60,7 +60,7 @@ First run migrating an existing doc tree onto `--neo4j-http` (no local per-name 
 
 ## Code-heavy doc trees: `--suppress-code-entities`
 
-If the user is ingesting a project's `docs/` tree where the content references many NPM packages, Composer packages, infrastructure components, file paths, and class names (typical of Node.js / PHP backend docs), warn them that without suppression the graph fills with low-value Component nodes (express, body-parser, nginx, php-fpm, file paths, etc.) that duplicate what GitNexus already indexes structurally.
+If the user is ingesting a project's `docs/` tree where the content references many NPM packages, Composer packages, infrastructure components, file paths, and class names (typical of Node.js / PHP backend docs), warn them that without suppression the graph fills with low-value Component nodes (express, body-parser, nginx, php-fpm, file paths, etc.) that duplicate what pb-codegraph already indexes structurally.
 
 Ask: "Is this a code-heavy doc tree where you want code references suppressed? (recommended for Node.js / PHP backend docs; NOT recommended for ADR-style docs that discuss class-X-vs-class-Y decisions)"
 

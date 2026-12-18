@@ -793,7 +793,7 @@ def main() -> int:
     ap.add_argument("--min-thread-messages", type=int, default=1,
                     help="Drop threads with fewer than N surviving messages (default 1)")
     ap.add_argument("--include-code-entities", action="store_true",
-                    help="Allow extraction of file paths / class names. Default OFF — code belongs in GitNexus.")
+                    help="Allow extraction of file paths / class names. Default OFF — code belongs in pb-codegraph.")
     # Noise filters — drop bounce / monitor / autoresponder messages BEFORE LLM cost
     ap.add_argument("--exclude-from", default="",
                     help="Comma-separated From-header patterns (substrings, case-insensitive) — drop messages "
@@ -1115,7 +1115,7 @@ def main() -> int:
             "DO NOT extract: file paths, PHP class names, function/method "
             "names, error messages as standalone entities, URLs as entities, "
             "or generic technology nouns like 'database' or 'server'. "
-            "Code-structural detail belongs in GitNexus, not Graphiti."
+            "Code-structural detail belongs in pb-codegraph, not Graphiti."
         )
 
     written = 0

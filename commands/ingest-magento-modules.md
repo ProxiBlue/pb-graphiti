@@ -1,5 +1,5 @@
 ---
-description: Ingest Magento 2 / Mage-OS module *documentation* into Graphiti. One episode per module from app/code/<Vendor>/<Module>/ — combines module.xml name + sequence deps + composer.json description + README + CHANGELOG. Strictly docs/intent only — NO class wiring (di.xml, plugins, events). Pairs with GitNexus, which owns the structural side.
+description: Ingest Magento 2 / Mage-OS module *documentation* into Graphiti. One episode per module from app/code/<Vendor>/<Module>/ — combines module.xml name + sequence deps + composer.json description + README + CHANGELOG. Strictly docs/intent only — NO class wiring (di.xml, plugins, events). Pairs with pb-codegraph, which owns the structural side.
 argument-hint: [<path-to-magento-project>] [--include-vendor] [--dry-run]
 ---
 
@@ -64,13 +64,13 @@ The script assembles ONE episode per module containing ONLY docs/intent:
 - **README content** (if `README.md` or `readme.md` exists at module root)
 - **CHANGELOG head** (last ~5 entries from `CHANGELOG.md` if present)
 
-**Deliberately excluded** — GitNexus owns these:
+**Deliberately excluded** — pb-codegraph owns these:
 - di.xml preferences (class overrides)
 - Plugin targets (intercepted classes)
 - events.xml observers
 - Any other code-relationship signal
 
-Why: putting class wiring in Graphiti creates hundreds of Component nodes per project — graph noise that duplicates what GitNexus already provides structurally. Graphiti carries the *why* (purpose, design rationale, vendor verdict from README); GitNexus carries the *what* and *how* (signatures, callers, dependencies). Use both, don't blur them.
+Why: putting class wiring in Graphiti creates hundreds of Component nodes per project — graph noise that duplicates what pb-codegraph already provides structurally. Graphiti carries the *why* (purpose, design rationale, vendor verdict from README); pb-codegraph carries the *what* and *how* (signatures, callers, dependencies). Use both, don't blur them.
 
 ## Notes
 

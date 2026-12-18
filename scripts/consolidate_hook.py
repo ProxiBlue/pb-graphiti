@@ -29,6 +29,19 @@ the nested fire sees it and exits immediately.
 Never blocks: any error path exits 0. This runs non-interactively at session
 teardown / compaction; a failure to consolidate must never wedge the session.
 
+Detached worker (0.15.3): the hook process only reads the stdin payload,
+re-execs this script as a detached child (new session, stdio off the hook's
+pipes, payload passed in an env var) and exits 0 at once. The child does the
+extraction + write. Reason: Claude Code's SessionEnd limit is
+max(1500ms, min(largest SessionEnd timeout from SETTINGS-FILE hooks, 60s)).
+Plugin hook timeouts are not counted, so with no settings-file SessionEnd hook
+(the host) the in-process run was cancelled at 1.5s every time and nothing was
+ever written. SessionEnd also fires on /clear and resume. PreCompact and
+TaskCompleted detach too, so compaction no longer waits on the extractor.
+Child output goes to ${PB_GRAPHITI_HOME:-~/.pb-graphiti}/logs/consolidate.log
+(hook stdout is discarded at exit). PB_GRAPHITI_CONSOLIDATE_SYNC=1 runs the
+old in-process path (debugging).
+
 Usage (from hooks.json, exec form — shell-form with an inline
 GRAPHITI_URL="${user_config.graphiti_url}" prefix is rejected by newer
 claude-code CLI builds because the substituted value would be re-parsed by
@@ -67,9 +80,57 @@ EVENTS = {
 }
 
 
+DETACHED_FLAG = "--detached-child"
+PAYLOAD_ENV = "PB_GRAPHITI_DETACHED_PAYLOAD"
+LOG_NAME = "consolidate.log"
+LOG_MAX_BYTES = 1_000_000         # rotate to consolidate.log.1 past this
+
+_LOG_CTX = ""
+
+
 def log(msg: str) -> None:
-    """One terse status line to stdout. The hook runtime surfaces it."""
-    print(f"[pb-graphiti consolidate] {msg}")
+    """One terse status line to stdout. In the hook process the runtime may
+    surface it; in the detached child stdout is the consolidate log."""
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    print(f"{ts} [pb-graphiti consolidate{_LOG_CTX}] {msg}", flush=True)
+
+
+def log_file() -> Path | None:
+    """${PB_GRAPHITI_HOME:-~/.pb-graphiti}/logs/consolidate.log, created and
+    rotated once past LOG_MAX_BYTES. None when the dir is not writable."""
+    home = os.environ.get("PB_GRAPHITI_HOME") or str(Path.home() / ".pb-graphiti")
+    path = Path(home) / "logs" / LOG_NAME
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size > LOG_MAX_BYTES:
+            path.replace(path.with_name(LOG_NAME + ".1"))
+        return path
+    except OSError:
+        return None
+
+
+def spawn_detached(event: str, raw_payload: str) -> tuple[int, Path | None] | None:
+    """Re-exec this script as a detached child that outlives the hook.
+    Returns (child pid, log path), or None when the spawn failed."""
+    path = log_file()
+    env = {**os.environ, PAYLOAD_ENV: raw_payload}
+    try:
+        out = open(path, "ab") if path else subprocess.DEVNULL
+    except OSError:
+        path, out = None, subprocess.DEVNULL
+    try:
+        child = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), event, DETACHED_FLAG],
+            stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+            env=env, start_new_session=True, close_fds=True,
+        )
+    except OSError as exc:
+        log(f"detach failed ({exc}); running inline")
+        return None
+    finally:
+        if out is not subprocess.DEVNULL:
+            out.close()
+    return child.pid, path
 
 
 def resolve_group_id(cwd: str | None) -> str:
@@ -84,8 +145,10 @@ def resolve_group_id(cwd: str | None) -> str:
                 ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
                 capture_output=True, text=True, timeout=2,
             )
-            if r.returncode == 0 and r.stdout.strip():
-                return Path(r.stdout.strip()).name.lower()
+            top = r.stdout.strip()
+            # A git repo AT $HOME (dotfiles) is the host shell, not a project.
+            if r.returncode == 0 and top and Path(top) != Path.home():
+                return Path(top).name.lower()
         except (subprocess.SubprocessError, FileNotFoundError):
             pass
     return "host"
@@ -236,7 +299,8 @@ def parse_episodes(text: str) -> list[dict]:
     return good
 
 
-def main(event: str) -> int:
+def main(event: str, detached: bool = False) -> int:
+    global _LOG_CTX
     # --- recursion guard: a nested headless claude must not re-consolidate ---
     if os.environ.get("PB_GRAPHITI_HOOK_ACTIVE"):
         return 0
@@ -246,13 +310,32 @@ def main(event: str) -> int:
         return 0
     cap, tag = EVENTS[event]
 
+    if detached:
+        # Pop it so the nested `claude -p` does not inherit the payload.
+        raw = os.environ.pop(PAYLOAD_ENV, "")
+    else:
+        try:
+            raw = sys.stdin.read()
+        except (OSError, ValueError):
+            raw = ""
+        if not os.environ.get("PB_GRAPHITI_CONSOLIDATE_SYNC"):
+            spawned = spawn_detached(event, raw)
+            if spawned:
+                pid, path = spawned
+                log(f"{event}: detached worker pid {pid}; log {path or 'discarded'}")
+                return 0
+            # spawn failed: fall through and run inline (old behaviour)
+
     try:
-        payload = json.loads(sys.stdin.read() or "{}")
+        payload = json.loads(raw or "{}")
     except (json.JSONDecodeError, ValueError):
         payload = {}
 
     transcript_path = payload.get("transcript_path")
     session_id = payload.get("session_id", "unknown")
+    _LOG_CTX = f" {event} {str(session_id)[:8]} pid {os.getpid()}"
+    if detached:
+        log(f"start (reason={payload.get('reason', '-')})")
     cwd = payload.get("cwd") or os.getcwd()
     task_meta = payload.get("task") if event == "task-completed" else None
 
@@ -347,7 +430,7 @@ if __name__ == "__main__":
         if i + 1 < len(sys.argv) and sys.argv[i + 1]:
             os.environ["GRAPHITI_URL"] = sys.argv[i + 1]
     try:
-        sys.exit(main(ev))
+        sys.exit(main(ev, detached=DETACHED_FLAG in sys.argv[2:]))
     except Exception as exc:  # never wedge the session
         log(f"unexpected error: {exc}")
         sys.exit(0)

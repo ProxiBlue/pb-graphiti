@@ -243,7 +243,7 @@ def main() -> int:
                          "architecture docs may legitimately treat code refs as concepts. Turn ON when "
                          "ingesting code-heavy doc trees (e.g. a Node.js project's docs/) where you'd "
                          "otherwise drown the graph in 'express', 'body-parser', 'nginx' nodes that "
-                         "duplicate what GitNexus already indexes structurally.")
+                         "duplicate what pb-codegraph already indexes structurally.")
     ap.add_argument("--dry-run", action="store_true", help="Plan only, do not write")
     ap.add_argument("--reingest", action="store_true", help="Ignore dedupe state, re-write everything")
     ap.add_argument("--state-file", default=STATE_FILE, help=f"Dedupe state file (default: {STATE_FILE} in CWD)")
@@ -412,7 +412,7 @@ def main() -> int:
         extract_kwargs["excluded_entity_types"] = ["Component"]
         extract_kwargs["custom_extraction_instructions"] = extract_instructions + (
             "\n\nDO NOT extract as entities any of the following — they belong "
-            "in a code-graph index (GitNexus), not in the domain knowledge graph:\n"
+            "in a code-graph index (pb-codegraph), not in the domain knowledge graph:\n"
             "- NPM / Composer / pip package names (express, body-parser, lodash, "
             "  axios, react, debug, dotenv, etc.)\n"
             "- Generic infrastructure runtime references (Node.js, php-fpm, nginx, "
