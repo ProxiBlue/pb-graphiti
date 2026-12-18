@@ -331,22 +331,6 @@ def main(event: str, detached: bool = False) -> int:
                 return 0
             # spawn failed: fall through and run inline (old behaviour)
 
-    if detached:
-        # Pop it so the nested `claude -p` does not inherit the payload.
-        raw = os.environ.pop(PAYLOAD_ENV, "")
-    else:
-        try:
-            raw = sys.stdin.read()
-        except (OSError, ValueError):
-            raw = ""
-        if not os.environ.get("PB_GRAPHITI_CONSOLIDATE_SYNC"):
-            spawned = spawn_detached(event, raw)
-            if spawned:
-                pid, path = spawned
-                log(f"{event}: detached worker pid {pid}; log {path or 'discarded'}")
-                return 0
-            # spawn failed: fall through and run inline (old behaviour)
-
     try:
         payload = json.loads(raw or "{}")
     except (json.JSONDecodeError, ValueError):
@@ -416,9 +400,6 @@ def consolidate(event: str, payload: dict, spooled: bool = False) -> str:
     cap, tag = EVENTS[event]
     transcript_path = payload.get("transcript_path")
     session_id = payload.get("session_id", "unknown")
-    _LOG_CTX = f" {event} {str(session_id)[:8]} pid {os.getpid()}"
-    if detached:
-        log(f"start (reason={payload.get('reason', '-')})")
     cwd = payload.get("cwd") or os.getcwd()
     task_meta = payload.get("task") if event == "task-completed" else None
 
